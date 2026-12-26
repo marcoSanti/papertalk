@@ -13,7 +13,8 @@ Part of the [development guide](../../AGENTS.md): imports, the LLM, speech, Koko
   message and the paper goes to an error state via `failAudio`, never to "done" without audio.
 - **Synthesis goes through `SpeechBackend`** (`Shared/Controllers/SpeechBackend.swift`), picked
   only by `SpeechSettings.makeBackend()` via `AppStore.speechBackend` (the player gets the same
-  one). `LocalSpeechBackend` wraps `KokoroEngine.shared`; `RemoteSpeechBackend` calls an
+  one). With `SpeechSettings.sameServerAsLLM` the URL and key come from the LLM settings, through
+  `SpeechSettings.using(_:)`: never save its result, it holds the LLM's key. `LocalSpeechBackend` wraps `KokoroEngine.shared`; `RemoteSpeechBackend` calls an
   OpenAI-compatible `/audio/speech` and never touches Core ML. Whatever a backend returns goes
   through `SpeechAudio.normalizedWAV`, so stored turns are always 24 kHz mono 16-bit WAV with a
   44-byte header (`wavDuration` and `joinWAVs` assume it). `bakeAudio` voices up to

@@ -40,10 +40,11 @@ struct OnboardingView: View {
         .frame(width: 500, height: 640)
         .tint(Color.appAccent)
         .onChange(of: llm.keySource) { _, _ in llm.keySourceChanged() }
+        .onChange(of: llm.settings) { _, next in speech.llm = next }
         .onAppear {
             server = ServerSettingsForm(store.config)
             llm = LLMSettingsForm(store.llm)
-            speech = SpeechSettingsForm(store.speech)
+            speech = SpeechSettingsForm(store.speech, llm: store.llm)
             if llm.canFetchModels { loadModels() }
         }
     }

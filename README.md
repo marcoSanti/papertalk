@@ -67,8 +67,10 @@ Pick a depth, confirm the voices, and keep working: it converts in the backgroun
 
 Voicing on the Mac needs about 0.5 GB of memory. To spare an 8 GB Mac, **Settings → Voices** can
 use an OpenAI-compatible text-to-speech server running Kokoro instead, such as
-[Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) (`http://<host>:8880/v1`) or
-[Open WebUI](https://docs.openwebui.com/) (`http://<host>:3000/api/v1`).
+[Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) (`http://<host>:8880/v1`),
+[Open WebUI](https://docs.openwebui.com/) (`http://<host>:3000/api/v1`) or
+[Cerea](https://github.com/paoloviviani/Cerea) with its gateway (`https://<host>/v1`).
+If the same server also runs your LLM, turn on **Use the LLM's server and API key** there.
 
 ## Sharing a library between Macs
 

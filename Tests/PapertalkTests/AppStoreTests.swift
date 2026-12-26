@@ -482,6 +482,15 @@ final class AppStoreTests: TempLibraryTestCase {
         }
         let ids = try await store.fetchModels(form)
         XCTAssertEqual(ids, ["m1"])
+
+        // The base URL without /v1: the message has the server's words, Details the whole reply.
+        MockLLM.install { _ in (404, Data(#"{"detail":"Not Found"}"#.utf8)) }
+        do { _ = try await store.fetchModels(form); XCTFail("expected an error") }
+        catch {
+            let note = FormNote(error)
+            XCTAssertEqual(note.text, "LLM: models HTTP 404: Not Found")
+            XCTAssertEqual(note.details, "GET http://mock.local/v1/models\nHTTP 404\n\n{\"detail\":\"Not Found\"}")
+        }
     }
 
     // MARK: deleting audio

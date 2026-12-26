@@ -12,6 +12,12 @@ section (or `Unreleased` when the version has none) into the app.
 
 ## Unreleased
 
+## 0.10.0
+
+- 🔗 **One server for text and voices**: Settings → Voices can use the LLM's server and API key, for servers like Cerea that have both kinds of models.
+- 🔎 **Server error details**: when the LLM or speech server check fails in Settings, **Details** shows the request and the server's own reply.
+- 🐛 **Speech through Cerea**: testing a speech server behind Cerea's gateway no longer fails when it lists the voices.
+
 ## 0.9.1
 
 - 🐛 **Safer libraries**: fixes lost libraries and mind map connections, several crashes and a mail password left by Erase; a storage server now needs a token to be shared with other machines.

@@ -163,9 +163,12 @@ struct RemoteSpeechClient {
     let apiKey: String
     /// Tries per request (transient failures are retried with backoff).
     var attempts = 3
+    /// Where the latest exchange is kept, for Settings; nil otherwise.
+    var log: ServerLog?
 
     /// `apiKey` overrides the settings' key; `attempts` 1 for one-shot checks (Settings).
-    init(settings: SpeechSettings, apiKey: String? = nil, attempts: Int = 3) {
+    init(settings: SpeechSettings, apiKey: String? = nil, attempts: Int = 3, log: ServerLog? = nil) {
+        self.log = log
         self.settings = settings
         self.apiKey = apiKey ?? settings.resolvedKey()
         self.attempts = attempts
@@ -174,6 +177,12 @@ struct RemoteSpeechClient {
     /// The server URL without surrounding spaces or a trailing slash.
     var base: String {
         settings.baseUrl.trimmingCharacters(in: .whitespaces).withoutTrailingSlashes
+    }
+
+    /// The model to ask for: the chosen one, else `SpeechSettings.fallbackModel`.
+    var model: String {
+        let chosen = settings.model.trimmingCharacters(in: .whitespaces)
+        return chosen.isEmpty ? SpeechSettings.fallbackModel : chosen
     }
 
     /// Where the audio endpoints may live, in the order tried. Open WebUI's chat
@@ -205,9 +214,8 @@ struct RemoteSpeechClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("audio/wav, audio/*", forHTTPHeaderField: "Accept")
-        let model = settings.model.trimmingCharacters(in: .whitespaces)
         let body: [String: Any] = [
-            "model": model.isEmpty ? SpeechSettings.fallbackModel : model,
+            "model": model,
             "input": text,
             "voice": voice,
             "response_format": "wav",
@@ -243,17 +251,22 @@ struct RemoteSpeechClient {
     }
 
     /// Voices at `/audio/voices` (Open WebUI, Kokoro-FastAPI). Empty when missing.
+    /// The model is named because some gateways (Pystino, behind Cerea) refuse the request without it.
     func listVoices() async throws -> [String] {
         for root in audioRoots {
-            if let ids = try await list("audio/voices", at: root, keys: ["voices", "data"]) { return ids }
+            if let ids = try await list("audio/voices", at: root, keys: ["voices", "data"],
+                                        query: [URLQueryItem(name: "model", value: model)]) { return ids }
         }
         return []
     }
 
     /// The ids at `path`, or nil when the server doesn't have that endpoint
     /// (or answers it with something that isn't a list, like a web page).
-    private func list(_ path: String, at root: String, keys: [String]) async throws -> [String]? {
-        let (data, http) = try await send(try request(path, at: root))
+    private func list(_ path: String, at root: String, keys: [String],
+                      query: [URLQueryItem] = []) async throws -> [String]? {
+        var req = try request(path, at: root)
+        if !query.isEmpty { req.url?.append(queryItems: query) }
+        let (data, http) = try await send(req)
         if Self.missing.contains(http.statusCode) { return nil }
         try check(http, data)
         return Self.parseIDs(data, keys: keys)
@@ -263,7 +276,7 @@ struct RemoteSpeechClient {
     /// `{"data": [{"id": "a"}]}`, `{"voices": [{"id": "a", "name": "A"}]}`.
     static func parseIDs(_ data: Data, keys: [String]) -> [String]? {
         guard let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
-        let items: [Any]
+        var items: [Any]
         if let array = json as? [Any] {
             items = array
         } else if let obj = json as? [String: Any], let found = keys.lazy.compactMap({ obj[$0] as? [Any] }).first {
@@ -271,6 +284,9 @@ struct RemoteSpeechClient {
         } else {
             return nil
         }
+        // Gateways like Pystino list chat and speech models together, each with its `kind`.
+        let speech = items.filter { ($0 as? [String: Any])?["kind"] as? String == "speech" }
+        if !speech.isEmpty { items = speech }
         var seen = Set<String>()
         return items.compactMap { item -> String? in
             if let s = item as? String { return s }
@@ -306,8 +322,10 @@ struct RemoteSpeechClient {
             do {
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 guard let http = resp as? HTTPURLResponse else { throw RemoteSpeechError.unreachable(base) }
+                log?.record(ServerExchange(req, reply: data, status: http.statusCode))
                 guard (500..<600).contains(http.statusCode), attempt < attempts - 1 else { return (data, http) }
-            } catch is URLError {
+            } catch let error as URLError {
+                log?.record(ServerExchange(req, error: error))
                 last = RemoteSpeechError.unreachable(base)
                 if Task.isCancelled { throw CancellationError() }
             }

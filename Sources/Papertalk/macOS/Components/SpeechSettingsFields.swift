@@ -25,15 +25,19 @@ struct SpeechSettingsFields: View {
         }
         .onAppear { if form.canFetchCatalog { loadCatalog() } }
         .onChange(of: form.engine) { _, _ in if form.canFetchCatalog { loadCatalog() } }
+        .onChange(of: form.sameServerAsLLM) { _, _ in if form.canFetchCatalog { loadCatalog() } }
         .onChange(of: form.keySource) { _, _ in form.keySourceChanged() }
     }
 
     @ViewBuilder private var remoteFields: some View {
-        CaptionedField(label: L("Server URL")) {
-            TextField(SpeechSettingsForm.urlPlaceholder, text: $form.baseUrl).textFieldStyle(.roundedBorder)
-            Text(SpeechSettingsForm.urlHelp).font(.caption2).foregroundStyle(.secondary)
+        ExplainedSwitch(title: SpeechSettingsForm.sameServerTitle, help: form.sameServerHelp, isOn: $form.sameServerAsLLM)
+        if form.showsServerFields {
+            CaptionedField(label: L("Server URL")) {
+                TextField(SpeechSettingsForm.urlPlaceholder, text: $form.baseUrl).textFieldStyle(.roundedBorder)
+                Text(SpeechSettingsForm.urlHelp).font(.caption2).foregroundStyle(.secondary)
+            }
+            KeySourceSection(form: $form)
         }
-        KeySourceSection(form: $form)
         CaptionedField(label: L("Model")) {
             if form.showsModelPicker {
                 Picker("", selection: $form.model) {
@@ -53,9 +57,7 @@ struct SpeechSettingsFields: View {
                 .disabled(loading || !form.canFetchCatalog)
             if loading { ProgressView().controlSize(.small) }
         }
-        if let note {
-            Text(note.text).font(.caption).foregroundStyle(note.isError ? Color.red : Color.secondary)
-        }
+        if let note { FormNoteView(note: note) }
     }
 
     /// Ask the server for its models and voices, and show what came back.

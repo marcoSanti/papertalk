@@ -342,7 +342,13 @@ final class AppStore: ObservableObject {
     func clearStatusFilter() { statusFilter = "all" }
 
     /// LLM endpoint the in-process pipeline uses. Stored locally.
-    @Published var llm = LLMSettings.load() { didSet { llm.save() } }
+    @Published var llm = LLMSettings.load() {
+        didSet {
+            llm.save()
+            // Speech may share the LLM's server and key.
+            player.speechBackend = speechBackend
+        }
+    }
 
     /// Where voices are synthesized (this machine or a speech server). Stored locally.
     @Published var speech: SpeechSettings {
@@ -354,7 +360,7 @@ final class AppStore: ObservableObject {
     /// Fixed speech backend for tests, so they never reach Kokoro.
     private let speechOverride: (any SpeechBackend)?
     /// The backend every synthesis path uses: baking, live playback, samples.
-    var speechBackend: any SpeechBackend { speechOverride ?? speech.makeBackend() }
+    var speechBackend: any SpeechBackend { speechOverride ?? speech.using(llm).makeBackend() }
 
     /// Editable LLM prose prompts. Stored locally.
     @Published var prompts = PromptSettings.load() { didSet { prompts.save() } }
@@ -414,7 +420,7 @@ final class AppStore: ObservableObject {
         speechOverride = backend
         let settings = SpeechSettings.load()
         speech = settings
-        player = PlayerController(speechBackend: backend ?? settings.makeBackend())
+        player = PlayerController(speechBackend: backend ?? settings.using(LLMSettings.load()).makeBackend())
         notifier.onOpen = { [weak self] id in
             if id == Self.suggestionsNotificationId { self?.selectSidebar(.suggested) } else { self?.reveal(id) }
         }

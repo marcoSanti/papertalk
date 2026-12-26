@@ -3,20 +3,29 @@
 import Foundation
 
 extension AppStore {
-    /// Ask the endpoint in `form` for its models.
+    /// Ask the endpoint in `form` for its models. Throws a `ServerCheckFailure`.
     func fetchModels(_ form: LLMSettingsForm) async throws -> [String] {
-        try await LocalPipeline(baseUrl: form.trimmedBaseURL, apiKey: form.effectiveKey(), model: form.model).listModels()
+        let log = ServerLog()
+        do {
+            return try await LocalPipeline(baseUrl: form.trimmedBaseURL, apiKey: form.effectiveKey(), model: form.model)
+                .listModels(log: log)
+        } catch {
+            throw ServerCheckFailure(error, exchange: log.last)
+        }
     }
 
     /// Ask the speech server in `form` for its models and voices.
     nonisolated static func fetchCatalog(_ form: SpeechSettingsForm) async -> SpeechCatalog {
-        let client = RemoteSpeechClient(settings: form.settings, apiKey: form.effectiveKey(), attempts: 1)
+        let log = ServerLog()
+        let client = RemoteSpeechClient(settings: form.requestSettings, apiKey: form.requestKey(), attempts: 1,
+                                        log: log)
         do {
             let models = try await client.listModels()
             let voices = try await client.listVoices()
             return SpeechCatalog(models: models, voices: voices)
         } catch {
-            return SpeechCatalog(error: error.localizedDescription)
+            let failure = ServerCheckFailure(error, exchange: log.last)
+            return SpeechCatalog(error: failure.message, details: failure.details)
         }
     }
 

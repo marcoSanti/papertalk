@@ -11,6 +11,8 @@ struct SpeechCatalog: Equatable {
     var voices: [String] = []
     /// Why listing failed, if it did.
     var error: String?
+    /// The server's reply behind `error` (see `ServerCheckFailure`).
+    var details: String?
 }
 
 /// A line under the speech settings: a problem, or what the server offered.
@@ -19,6 +21,8 @@ struct FormNote: Equatable {
     let text: String
     /// Drawn as a problem (red) rather than information.
     let isError: Bool
+    /// The server's own reply, behind a Details button; nil when there is none.
+    var details: String?
 }
 
 /// Where voices are synthesized, as edited in Settings and in the setup wizard.
@@ -39,12 +43,19 @@ struct SpeechSettingsForm: Equatable, KeySourceEditing {
     var model: String
     /// Requests in flight at once while voicing.
     var parallelRequests: Int
+    /// Use the LLM's server and key instead of the ones here.
+    var sameServerAsLLM: Bool
+    /// The LLM settings that would be shared; the views keep them current.
+    var llm: LLMSettings
     /// What the server listed on the last fetch (empty until then, or if it lists none).
     private(set) var models: [String] = []
     private(set) var serverVoices: [String] = []
 
     /// The form showing the saved settings `s`.
-    init(_ s: SpeechSettings, setEnvVars: [String] = candidateKeyEnvs()) {
+    init(_ s: SpeechSettings, llm: LLMSettings = LLMSettings(baseUrl: "", apiKey: "", model: "", keyEnv: ""),
+         setEnvVars: [String] = candidateKeyEnvs()) {
+        self.llm = llm
+        sameServerAsLLM = s.sameServerAsLLM
         self.setEnvVars = setEnvVars
         engine = s.engine
         baseUrl = s.baseUrl
@@ -62,20 +73,30 @@ struct SpeechSettingsForm: Equatable, KeySourceEditing {
         baseUrl.trimmingCharacters(in: .whitespaces).withoutTrailingSlashes
     }
 
+    /// The server's own URL and key fields are hidden while the LLM's are used.
+    var showsServerFields: Bool { !sameServerAsLLM }
+
+    /// The settings to call the server with, the LLM's URL and key included when shared.
+    var requestSettings: SpeechSettings { settings.using(llm) }
+
+    /// The key to ask the server with right now.
+    func requestKey() -> String { sameServerAsLLM ? llm.resolvedKey() : effectiveKey() }
+
     /// Asking needs a server URL.
-    var canFetchCatalog: Bool { isRemote && !trimmedBaseURL.isEmpty }
+    var canFetchCatalog: Bool { isRemote && !requestSettings.baseUrl.isEmpty }
 
     /// The settings to save. Remote fields are kept when switching to this
     /// machine, so switching back doesn't mean typing them again.
     var settings: SpeechSettings {
         SpeechSettings(engine: engine, baseUrl: trimmedBaseURL, apiKey: keyFields.apiKey, keyEnv: keyFields.keyEnv,
-                       model: model.trimmingCharacters(in: .whitespaces), parallelRequests: parallelRequests)
+                       model: model.trimmingCharacters(in: .whitespaces), parallelRequests: parallelRequests,
+                       sameServerAsLLM: sameServerAsLLM)
     }
 
     /// Take in a fetched catalog: keep the chosen model if the server offers
     /// it, else pick one it offers. Returns the note to show.
     mutating func apply(_ catalog: SpeechCatalog) -> FormNote? {
-        if let error = catalog.error { return FormNote(text: error, isError: true) }
+        if let error = catalog.error { return FormNote(text: error, isError: true, details: catalog.details) }
         models = catalog.models
         serverVoices = catalog.voices
         if !models.isEmpty, !models.contains(model) {
@@ -129,6 +150,16 @@ struct SpeechSettingsForm: Equatable, KeySourceEditing {
         }
     }
 
+    /// The switch that shares the LLM's server.
+    static var sameServerTitle: String { L("Use the LLM's server and API key") }
+    /// Under that switch: which server that is, or that there is none yet.
+    var sameServerHelp: String {
+        guard sameServerAsLLM else { return L("For a server that has both chat and speech models, such as Cerea or Open WebUI.") }
+        let url = requestSettings.baseUrl
+        return url.isEmpty ? L("No LLM server is set yet. Add its URL to the LLM settings.")
+            : L("Voices come from {0}, with the API key from the LLM settings.", url)
+    }
+
     /// The URL field's placeholder.
     static let urlPlaceholder = "http://localhost:3000/api/v1"
     /// Under the URL field.
@@ -140,7 +171,7 @@ struct SpeechSettingsForm: Equatable, KeySourceEditing {
 
     /// Review lines in the setup wizard.
     var summary: [(label: String, value: String)] {
-        let s = settings
+        let s = requestSettings
         guard s.engine == .remote else { return [(L("Voices"), Self.engineTitle(.local))] }
         return [(L("Voices"), s.baseUrl.isEmpty ? L("Speech server (no URL)") : s.baseUrl),
                 (L("Voice model"), s.model.isEmpty ? SpeechSettings.fallbackModel : s.model)]

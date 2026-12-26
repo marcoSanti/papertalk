@@ -58,6 +58,37 @@ struct LLMModelPicker: View {
     }
 }
 
+/// A line under a settings form, with a Details button when there is a server reply to show.
+struct FormNoteView: View {
+    let note: FormNote
+    @State private var showsDetails = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(note.text)
+                .font(.caption).foregroundStyle(note.isError ? Color.red : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let details = note.details {
+                DisclosureGroup(L("Details"), isExpanded: $showsDetails) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ScrollView {
+                            Text(details)
+                                .font(.caption.monospaced()).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                        }
+                        .frame(height: 130)
+                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        Button(L("Copy")) { Clipboard.copy(details) }.controlSize(.small)
+                    }
+                    .padding(.top, 4)
+                }
+                .font(.caption)
+            }
+        }
+    }
+}
+
 /// A switch with its explanation under it.
 struct ExplainedSwitch: View {
     let title: String

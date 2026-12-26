@@ -189,6 +189,9 @@ struct SpeechSettings: KeyedSettings, Equatable {
     /// Speech requests sent at once while voicing a paper (remote only; Kokoro
     /// on this machine always takes one call at a time).
     var parallelRequests = SpeechSettings.defaultParallelRequests
+    /// Speech comes from the LLM's server, with its key (see `using(_:)`). `baseUrl` and the key
+    /// here are kept, unused, so turning this off brings them back.
+    var sameServerAsLLM = false
 
     /// Requests in flight at once on a server, unless the user changes it.
     static let defaultParallelRequests = 4
@@ -200,13 +203,14 @@ struct SpeechSettings: KeyedSettings, Equatable {
 
     /// Clamps `parallelRequests` into `parallelRange`.
     init(engine: Engine = .local, baseUrl: String = "", apiKey: String = "", keyEnv: String = "", model: String = "",
-         parallelRequests: Int = SpeechSettings.defaultParallelRequests) {
+         parallelRequests: Int = SpeechSettings.defaultParallelRequests, sameServerAsLLM: Bool = false) {
         self.engine = engine
         self.baseUrl = baseUrl
         self.apiKey = apiKey
         self.keyEnv = keyEnv
         self.model = model
         self.parallelRequests = Self.clampParallel(parallelRequests)
+        self.sameServerAsLLM = sameServerAsLLM
     }
 
     // Tolerant: a field added later must not make saved settings unreadable.
@@ -218,6 +222,20 @@ struct SpeechSettings: KeyedSettings, Equatable {
         keyEnv = try c.decodeIfPresent(String.self, forKey: .keyEnv) ?? ""
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
         parallelRequests = Self.clampParallel((try? c.decodeIfPresent(Int.self, forKey: .parallelRequests)) ?? Self.defaultParallelRequests)
+        sameServerAsLLM = (try? c.decodeIfPresent(Bool.self, forKey: .sameServerAsLLM)) ?? false
+    }
+
+    /// The settings to call the server with: `llm`'s URL and key when they are shared, else these.
+    /// Only for making requests. Never save the result: it holds the LLM's key.
+    func using(_ llm: LLMSettings) -> SpeechSettings {
+        guard sameServerAsLLM else { return self }
+        var s = self
+        // The LLM's URL may be the full chat endpoint (see `LocalPipeline`).
+        s.baseUrl = llm.baseUrl.trimmingCharacters(in: .whitespaces).withoutTrailingSlashes
+            .replacingOccurrences(of: "/chat/completions$", with: "", options: .regularExpression)
+        s.apiKey = llm.apiKey
+        s.keyEnv = llm.keyEnv
+        return s
     }
 
     /// `n` kept within `parallelRange`.

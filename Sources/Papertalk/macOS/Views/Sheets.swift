@@ -506,7 +506,7 @@ struct LLMSettingsPage: View {
     @State private var form = LLMSettingsForm(LLMSettings(baseUrl: "", apiKey: "", model: "", keyEnv: ""))
     @State private var models: [String] = []
     @State private var loadingModels = false
-    @State private var modelError: String?
+    @State private var modelError: FormNote?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -520,9 +520,7 @@ struct LLMSettingsPage: View {
             CaptionedField(label: L("Model")) {
                 LLMModelPicker(model: $form.model, models: models, loading: loadingModels, fillsWidth: true)
             }
-            if let err = modelError {
-                Text(err).font(.caption).foregroundStyle(.red)
-            }
+            if let modelError { FormNoteView(note: modelError) }
             HStack {
                 Button(L("Refresh models")) { loadModels() }
                     .disabled(loadingModels || !form.canFetchModels)
@@ -550,9 +548,9 @@ struct LLMSettingsPage: View {
             do {
                 let ids = try await store.fetchModels(form)
                 models = ids
-                modelError = form.applyModels(ids)
+                modelError = form.applyModels(ids).map { FormNote(text: $0, isError: true) }
             } catch {
-                modelError = error.localizedDescription
+                modelError = FormNote(error)
             }
             loadingModels = false
         }
@@ -576,9 +574,11 @@ struct VoicesSettingsPage: View {
             .padding(20)
         }
         .onAppear {
-            form = SpeechSettingsForm(store.speech)
+            form = SpeechSettingsForm(store.speech, llm: store.llm)
             loaded = true
         }
+        // The LLM page saves as it closes, which can be after this one opened.
+        .onChange(of: store.llm) { _, next in form.llm = next }
         .onDisappear { store.saveSpeechSettings(form.settings) }
         .onReceive(NotificationCenter.default.publisher(for: .papertalkSaveSettings)) { _ in
             store.saveSpeechSettings(form.settings)

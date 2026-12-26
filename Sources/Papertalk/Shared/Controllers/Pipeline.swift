@@ -126,14 +126,15 @@ struct LocalPipeline {
         return turns
     }
 
-    /// List model ids from an OpenAI-compatible `/models` endpoint.
-    func listModels() async throws -> [String] {
+    /// List model ids from an OpenAI-compatible `/models` endpoint. `log` keeps the exchange, for Settings.
+    func listModels(log: ServerLog? = nil) async throws -> [String] {
         guard let url = URL.web(baseUrl.withoutTrailingSlashes + "/models") else { throw PipelineError.badURL }
         var req = URLRequest(url: url)
         req.setBearer(apiKey)
-        let (data, resp) = try await Self.send(req)
+        let (data, resp) = try await Self.send(req, log: log)
         guard resp.isSuccess else {
-            throw PipelineError.llm("models HTTP \(resp.httpStatus ?? 0)")
+            let detail = RemoteSpeechClient.errorDetail(data).map { ": \($0)" } ?? ""
+            throw PipelineError.llm("models HTTP \(resp.httpStatus ?? 0)\(detail)")
         }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let models = obj["data"] as? [[String: Any]] else {
@@ -654,19 +655,22 @@ struct LocalPipeline {
     /// retries (with backoff). Retries on transport-level failures (connection
     /// drop / timeout) and transient 5xx responses; no request is buffered, so
     /// re-sending a chat call is safe.
-    private static func send(_ req: URLRequest, attempts: Int = 3) async throws -> (Data, URLResponse) {
+    private static func send(_ req: URLRequest, attempts: Int = 3,
+                             log: ServerLog? = nil) async throws -> (Data, URLResponse) {
         var request = req
         request.timeoutInterval = 120
         var lastError: Error?
         for attempt in 0..<attempts {
             do {
                 let (data, resp) = try await URLSession.shared.data(for: request)
+                log?.record(ServerExchange(request, reply: data, status: resp.httpStatus))
                 if let http = resp as? HTTPURLResponse, (500..<600).contains(http.statusCode) {
                     lastError = PipelineError.llm("server error HTTP \(http.statusCode)")
                 } else {
                     return (data, resp)
                 }
-            } catch is URLError {
+            } catch let error as URLError {
+                log?.record(ServerExchange(request, error: error))
                 lastError = PipelineError.llm("network error (attempt \(attempt + 1))")
             }
             if attempt < attempts - 1 {

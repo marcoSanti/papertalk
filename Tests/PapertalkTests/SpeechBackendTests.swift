@@ -267,6 +267,24 @@ final class RemoteSpeechClientTests: PapertalkTestCase {
         XCTAssertEqual(paths, ["/v1/audio/models", "/v1/models", "/v1/audio/voices"])
     }
 
+    /// Pystino (Cerea's gateway) refuses a voice list request that doesn't name the model.
+    func testVoiceListNamesTheModel() async {
+        MockLLM.install { req in
+            switch req.url!.path {
+            case "/v1/models": return (200, json(["data": [["id": "kokoro"]]]))
+            case "/v1/audio/voices":
+                guard req.url!.query == "model=kokoro" else {
+                    return (400, json(["error": ["message": "model: Field required"]]))
+                }
+                return (200, json(["voices": [["id": "af_heart", "name": NSNull()]]]))
+            default: return (404, json(["detail": "Not Found"]))
+            }
+        }
+        let settings = SpeechSettings(engine: .remote, baseUrl: "http://cerea.test/v1", apiKey: "k", model: "kokoro")
+        let catalog = await AppStore.fetchCatalog(SpeechSettingsForm(settings))
+        XCTAssertEqual(catalog, SpeechCatalog(models: ["kokoro"], voices: ["af_heart"]))
+    }
+
     /// The URL copied from the LLM settings (Open WebUI's `/api`): audio is found under `/api/v1`.
     func testOpenWebUIChatURLFindsTheAudioUnderV1() async throws {
         var paths: [String] = []
@@ -400,6 +418,88 @@ final class SpeechSettingsFormTests: PapertalkTestCase {
         XCTAssertEqual(SpeechSettingsForm(SpeechSettings(), setEnvVars: []).keySource, .none)
     }
 
+    /// The LLM's server and key are used for requests, and never saved as speech's own.
+    func testSharingTheLLMsServer() async {
+        let llm = LLMSettings(baseUrl: "http://cerea.test/v1/", apiKey: "sk-llm", model: "chat", keyEnv: "")
+        var f = SpeechSettingsForm(remote, llm: llm, setEnvVars: [])
+        XCTAssertTrue(f.showsServerFields)
+        XCTAssertTrue(f.sameServerHelp.contains("Cerea"))
+        f.sameServerAsLLM = true
+        XCTAssertFalse(f.showsServerFields)
+        XCTAssertTrue(f.canFetchCatalog)
+        XCTAssertEqual(f.sameServerHelp, "Voices come from http://cerea.test/v1, with the API key from the LLM settings.")
+        XCTAssertEqual(f.summary.first?.value, "http://cerea.test/v1")
+        XCTAssertEqual(f.settings.apiKey, "sk-tts")
+        XCTAssertEqual(f.settings.baseUrl, "http://tts.test/api/v1")
+
+        MockLLM.install { req in
+            XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer sk-llm")
+            XCTAssertEqual(req.url!.host, "cerea.test")
+            switch req.url!.path {
+            // One list for every kind of model: only the speech ones are offered.
+            case "/v1/models": return (200, json(["data": [["id": "qwen", "kind": "chat"], ["id": "kokoro", "kind": "speech"]]]))
+            case "/v1/audio/voices": return (200, json(["voices": [["id": "af_heart"]]]))
+            default: return (404, Data())
+            }
+        }
+        let catalog = await AppStore.fetchCatalog(f)
+        XCTAssertEqual(catalog, SpeechCatalog(models: ["kokoro"], voices: ["af_heart"]))
+
+        f.llm.baseUrl = " "
+        XCTAssertFalse(f.canFetchCatalog)
+        XCTAssertTrue(f.sameServerHelp.contains("No LLM server"))
+    }
+
+    /// The failing request and the server's words, without the key it was sent.
+    func testAFailedCheckShowsTheServersReply() async {
+        MockLLM.install { req in
+            req.url!.path.hasSuffix("models")
+                ? (200, json(["models": ["kokoro"]]))
+                : (400, Data(#"{"error":{"message":"bad key sk-tts"}}"#.utf8))
+        }
+        let catalog = await AppStore.fetchCatalog(SpeechSettingsForm(remote))
+        XCTAssertEqual(catalog.details, """
+            GET http://tts.test/api/v1/audio/voices?model=kokoro
+            HTTP 400
+
+            {"error":{"message":"bad key •••"}}
+            """)
+        var f = SpeechSettingsForm(remote)
+        XCTAssertEqual(f.apply(catalog)?.details, catalog.details)
+
+        MockLLM.install { _ in (-1, Data()) }
+        let down = await AppStore.fetchCatalog(SpeechSettingsForm(remote))
+        XCTAssertTrue(down.details!.contains("NSURLErrorDomain"))
+        XCTAssertFalse(down.details!.contains("HTTP "))
+    }
+
+    func testServerExchangeText() {
+        var req = URLRequest(url: URL(string: "http://me:secret@x.test/v1/models")!)
+        let empty = ServerExchange(req, reply: Data(), status: 502)
+        XCTAssertFalse(empty.request.contains("secret"))
+        XCTAssertTrue(ServerCheckFailure.details(empty).hasSuffix("HTTP 502\n\nThe server sent an empty reply."))
+        req.httpMethod = "POST"
+        let long = ServerExchange(req, reply: Data(String(repeating: "x", count: 9000).utf8), status: 500)
+        XCTAssertTrue(long.request.hasPrefix("POST "))
+        XCTAssertEqual(long.body.count, ServerExchange.maxBody + 1)
+        XCTAssertNil(FormNote(RemoteSpeechError.noURL).details)
+    }
+
+    func testSharedServerSettings() throws {
+        var s = SpeechSettings(engine: .remote, baseUrl: "http://own", apiKey: "own")
+        let llm = LLMSettings(baseUrl: "http://llm/v1/chat/completions", apiKey: "k", model: "m", keyEnv: "E")
+        XCTAssertEqual(s.using(llm), s)
+        s.sameServerAsLLM = true
+        XCTAssertEqual(s.using(llm).baseUrl, "http://llm/v1")
+        XCTAssertEqual(s.using(llm).apiKey, "k")
+        XCTAssertEqual(s.using(llm).keyEnv, "E")
+        let back = try JSONDecoder().decode(SpeechSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(back, s)
+        // Settings saved before the switch existed.
+        let old = try JSONDecoder().decode(SpeechSettings.self, from: Data(#"{"engine":"remote","baseUrl":"http://own"}"#.utf8))
+        XCTAssertFalse(old.sameServerAsLLM)
+    }
+
     func testFetchCatalogSendsTheFormsKey() async {
         var auth: [String?] = []
         MockLLM.install { req in
@@ -476,6 +576,22 @@ final class SpeechSettingsFormTests: PapertalkTestCase {
 /// The store's synthesis paths go through the backend it was given.
 @MainActor
 final class SpeechBackendStoreTests: TempLibraryTestCase {
+    /// A key changed in the LLM settings reaches the voices too, the player's included.
+    func testTheStoreFollowsTheLLMSettings() {
+        let store = AppStore(storage: storage)
+        let (llm, speech) = (store.llm, store.speech)
+        defer { store.llm = llm; store.speech = speech }   // saved in defaults other tests read
+        store.saveLLMSettings(LLMSettings(baseUrl: "http://a/v1", apiKey: "one", model: "m", keyEnv: ""))
+        store.saveSpeechSettings(SpeechSettings(engine: .remote, apiKey: "own", sameServerAsLLM: true))
+        XCTAssertEqual((store.speechBackend as? RemoteSpeechBackend)?.apiKey, "one")
+        store.saveLLMSettings(LLMSettings(baseUrl: "http://b/v1", apiKey: "two", model: "m", keyEnv: ""))
+        for backend in [store.speechBackend, store.player.speechBackend] {
+            XCTAssertEqual((backend as? RemoteSpeechBackend)?.apiKey, "two")
+            XCTAssertEqual((backend as? RemoteSpeechBackend)?.settings.baseUrl, "http://b/v1")
+        }
+        XCTAssertEqual(store.speech.apiKey, "own")
+    }
+
     /// A finished script without audio, loaded by the store's startup scan.
     private func storeWithScript(_ backend: any SpeechBackend,
                                  turns: [(String, String)] = [("Ada", "Hello and welcome."), ("Bob", "Thanks for having me.")]) async -> (AppStore, String) {
